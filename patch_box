@@ -3,6 +3,8 @@
 # this is meant to be run from cron.
 
 PROG=${0##*/}
+VERBOSE=false
+REBOOT=false
 
 usage() {
 	echo "usage: $PROG [-vr]"
@@ -41,47 +43,53 @@ restart_daemons() {
 	rm "${CR_OUT}"
 }
 
-VERBOSE=false
-REBOOT=false
+main () {
+	while getopts "vr" _opt; do
+	        case "$_opt" in
+	        v) VERBOSE=true ;;
+	        r) REBOOT=true ;;
+	        ?) usage ;;
+	        esac
+	done
 
-while getopts "vr" _opt; do
-        case "$_opt" in
-        v) VERBOSE=true ;;
-        r) REBOOT=true ;;
-        ?) usage ;;
-        esac
-done
-
-if [ $VERBOSE = true ]; then
-	echo -n "$PROG[$$]: checking for patches..."
-fi
-
-SP_OUT="$(mktemp)"
-
-syspatch > "${SP_OUT}" 2>&1
-
-# XXX TODO: find a way see if the running kernel is older than /bsd{,.mp}
-if [ -s "${SP_OUT}" ]; then
-	echo
-	cat "${SP_OUT}"
-
-	if [ $REBOOT = true ]; then
-		if fgrep -q 'reboot to load the new kernel' "${SP_OUT}" ; then
-			cat "${SP_OUT}" | mail -s "$PROG[$$]: rebooting for patches." root
-			sleep 2 # give our mail time to be queued or delivered
-			sync
-			sync # after adming old solaris boxes, it's hard not to do this
-			reboot
-			# not reached
-		fi
+	if [ $VERBOSE = true ]; then
+		echo -n "$PROG[$$]: checking for patches..."
 	fi
 
-	restart_daemons
-fi
+	SP_OUT="$(mktemp)"
 
+	syspatch > "${SP_OUT}" 2>&1
+
+	# XXX TODO: find a way see if the running kernel is older than /bsd{,.mp}
+	if [ -s "${SP_OUT}" ]; then
+		echo
+		cat "${SP_OUT}"
+
+		if [ $REBOOT = true ]; then
+			if fgrep -q 'reboot to load the new kernel' "${SP_OUT}" ; then
+				cat "${SP_OUT}" | mail -s "$PROG[$$]: rebooting for patches." root
+				sleep 2 # give our mail time to be queued or delivered
+				sync
+				sync # after adming old solaris boxes, it's hard not to do this
+				reboot
+				# not reached
+			fi
+		fi
+
+		restart_daemons
+	fi
+
+}
+
+main
 
 if [ $VERBOSE = true -a ! -s "${SP_OUT}" ]; then
 	echo " no patches found."
 fi
 
-rm "${SP_OUT}"
+if fgrep -q 'syspatch: updated itself' "${SP_OUT}" ; then
+	[ -f "${SP_OUT}" ] && rm "${SP_OUT}"
+	main
+fi
+
+[ -f "${SP_OUT}" ] && rm "${SP_OUT}"
